@@ -1,0 +1,13 @@
+node_modules
+**/node_modules
+dist
+**/dist
+backend/dist
+frontend/dist
+backend/server.log
+backend/server.err.log
+.env
+.env.*
+!.env.example
+.git
+*.md
