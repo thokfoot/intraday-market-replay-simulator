@@ -1,0 +1,314 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum SessionStatus {
+  PENDING
+  COMPLETE
+  INCOMPLETE
+  LIVE
+  FAILED
+}
+
+enum DataQualityStatus {
+  PASSED
+  FAILED
+  WARNING
+}
+
+enum OrderType {
+  MARKET
+  LIMIT
+  STOP
+  STOP_LIMIT
+}
+
+enum OrderSide {
+  BUY
+  SELL
+}
+
+enum OrderStatus {
+  PENDING
+  FILLED
+  PARTIAL
+  CANCELLED
+  REJECTED
+  EXPIRED
+}
+
+enum PositionSide {
+  LONG
+  SHORT
+}
+
+enum TradeAction {
+  BUY
+  SELL
+  WAIT
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  passwordHash  String
+  name          String?
+  role          UserRole  @default(USER)
+  capital       Decimal   @default(100000)
+  settings      Json      @default("{}")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  replaySessions ReplaySession[]
+  trades        Trade[]
+  journals      TradeJournal[]
+}
+
+model Instrument {
+  id            String   @id @default(uuid())
+  symbol        String   @unique
+  name          String
+  exchange      String
+  segment       String
+  lotSize       Int      @default(1)
+  tickSize      Decimal  @default(0.05)
+  isActive      Boolean  @default(true)
+  metadata      Json     @default("{}")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  candles       MarketCandle[]
+  sessions      TradingSession[]
+}
+
+model TradingSession {
+  id                String         @id @default(uuid())
+  instrumentId      String
+  instrument        Instrument     @relation(fields: [instrumentId], references: [id])
+  date              DateTime       @db.Date
+  startTime         DateTime
+  endTime           DateTime
+  timezone          String         @default("Asia/Kolkata")
+  status            SessionStatus  @default(PENDING)
+  expectedCandles   Int
+  actualCandles     Int            @default(0)
+  qualityScore      Decimal        @default(0)
+  qualityReport     Json?
+  dataProvider      String
+  dataDownloadedAt  DateTime?
+  rawDataHash       String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  candles           MarketCandle[]
+  qualityReportRel  DataQualityReport?
+  replaySessions    ReplaySession[]
+
+  @@unique([instrumentId, date])
+  @@index([date])
+  @@index([status])
+}
+
+model MarketCandle {
+  id           String   @id @default(uuid())
+  instrumentId String
+  instrument   Instrument @relation(fields: [instrumentId], references: [id])
+  sessionId    String
+  session      TradingSession @relation(fields: [sessionId], references: [id])
+  timestamp    DateTime
+  open         Decimal
+  high         Decimal
+  low          Decimal
+  close        Decimal
+  volume       BigInt
+  oi           BigInt?
+  timeframe    String   @default("1m")
+  isRaw        Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  @@index([sessionId, timestamp])
+  @@index([instrumentId, timestamp])
+  @@unique([sessionId, timestamp, timeframe])
+}
+
+model DataQualityReport {
+  id                 String            @id @default(uuid())
+  sessionId          String            @unique
+  session            TradingSession    @relation(fields: [sessionId], references: [id])
+  status             DataQualityStatus
+  checks             Json
+  missingTimestamps  DateTime[]
+  duplicateTimestamps DateTime[]
+  invalidCandles     Json
+  suspiciousGaps     Json
+  score              Decimal
+  details            String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+}
+
+model ReplaySession {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id])
+  sessionId       String
+  session         TradingSession @relation(fields: [sessionId], references: [id])
+  startCapital    Decimal
+  currentCapital  Decimal
+  replayDatetime  DateTime
+  speed           Decimal  @default(1)
+  isActive        Boolean  @default(true)
+  isCompleted     Boolean  @default(false)
+  settings        Json     @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  orders          Order[]
+  positions       Position[]
+  trades          Trade[]
+  portfolioSnapshots PortfolioSnapshot[]
+  journalEntries  TradeJournal[]
+}
+
+model Order {
+  id              String       @id @default(uuid())
+  replaySessionId String
+  replaySession   ReplaySession @relation(fields: [replaySessionId], references: [id])
+  instrumentId    String
+  side            OrderSide
+  type            OrderType
+  quantity        Int
+  price           Decimal?
+  stopPrice       Decimal?
+  status          OrderStatus  @default(PENDING)
+  filledQuantity  Int          @default(0)
+  avgFillPrice    Decimal?
+  slPrice         Decimal?
+  targetPrice     Decimal?
+  placedAt        DateTime     @default(now())
+  filledAt        DateTime?
+  cancelledAt     DateTime?
+  metadata        Json         @default("{}")
+  trades          Trade[]
+}
+
+model Position {
+  id              String       @id @default(uuid())
+  replaySessionId String
+  replaySession   ReplaySession @relation(fields: [replaySessionId], references: [id])
+  instrumentId    String
+  side            PositionSide
+  quantity        Int
+  avgEntryPrice   Decimal
+  currentPrice    Decimal
+  unrealizedPnl   Decimal      @default(0)
+  realizedPnl     Decimal      @default(0)
+  marginUsed      Decimal
+  slPrice         Decimal?
+  targetPrice     Decimal?
+  openedAt        DateTime     @default(now())
+  closedAt        DateTime?
+  isClosed        Boolean      @default(false)
+  trades          Trade[]
+}
+
+model Trade {
+  id              String       @id @default(uuid())
+  userId          String
+  user            User         @relation(fields: [userId], references: [id])
+  replaySessionId String
+  replaySession   ReplaySession @relation(fields: [replaySessionId], references: [id])
+  orderId         String?
+  order           Order?       @relation(fields: [orderId], references: [id])
+  positionId      String?
+  position        Position?    @relation(fields: [positionId], references: [id])
+  instrumentId    String
+  side            OrderSide
+  quantity        Int
+  entryPrice      Decimal
+  exitPrice       Decimal?
+  pnl             Decimal      @default(0)
+  charges         Decimal      @default(0)
+  netPnl          Decimal      @default(0)
+  entryTime       DateTime
+  exitTime        DateTime?
+  duration        Int?
+  tags            String[]
+  notes           String?
+  metadata        Json         @default("{}")
+  createdAt       DateTime     @default(now())
+  journals        TradeJournal[]
+}
+
+model PortfolioSnapshot {
+  id              String   @id @default(uuid())
+  replaySessionId String
+  replaySession   ReplaySession @relation(fields: [replaySessionId], references: [id])
+  timestamp       DateTime
+  totalCapital    Decimal
+  availableCapital Decimal
+  usedMargin      Decimal
+  unrealizedPnl   Decimal
+  realizedPnl     Decimal
+  totalPnl        Decimal
+  openPositions   Int
+  createdAt       DateTime @default(now())
+
+  @@index([replaySessionId, timestamp])
+}
+
+model TradeJournal {
+  id              String     @id @default(uuid())
+  userId          String
+  user            User       @relation(fields: [userId], references: [id])
+  replaySessionId String?
+  replaySession   ReplaySession? @relation(fields: [replaySessionId], references: [id])
+  tradeId         String?
+  trade           Trade?     @relation(fields: [tradeId], references: [id])
+  action          TradeAction
+  reason          String?
+  setup           String?
+  confidence      Int?
+  emotion         String?
+  mistake         String?
+  notes           String?
+  tags            String[]
+  createdAt       DateTime   @default(now())
+}
+
+model BrokerProfile {
+  id              String   @id @default(uuid())
+  name            String   @unique
+  description     String?
+  brokerage       Json
+  stt             Json?
+  exchangeCharges Json?
+  gst             Json?
+  sebiCharges     Json?
+  stampDuty       Json?
+  otherCharges    Json?
+  isDefault       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model MarketCalendar {
+  id          String   @id @default(uuid())
+  exchange    String
+  date        DateTime @db.Date
+  isHoliday   Boolean  @default(false)
+  startTime   DateTime
+  endTime     DateTime
+  specialNote String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([exchange, date])
+  @@index([date])
+}
