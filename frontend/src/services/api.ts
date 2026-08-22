@@ -99,3 +99,46 @@ export interface PerfDto {
   equityCurve: { timestamp: string; value: number }[];
   drawdownCurve: { timestamp: string; value: number }[];
 }
+export interface MarketInfo {
+  market: 'INDIA' | 'USA';
+  label: string;
+  flag: string;
+  exchanges: string[];
+  currency: string;
+  timezone: string;
+  providerConfigured: boolean;
+  note: string | null;
+}
+
+export interface InstrumentDto {
+  id: string;
+  symbol: string;
+  name: string;
+  market: 'INDIA' | 'USA';
+  exchange: string;
+  instrumentType?: string;
+  currency?: string;
+  verifiedDays?: number;
+}
+
+export interface ScannerRow {
+  symbol: string;
+  name: string;
+  exchange: string;
+  instrumentType: string;
+  currency: string;
+  ltp: number;
+  changePct: number | null;
+  volume: number;
+  relVolume: number | null;
+  vwap: number | null;
+  distFromVwapPct: number | null;
+  ema9AboveEma20: boolean | null;
+  rsi14: number | null;
+  dayHigh: number;
+  dayLow: number;
+  newDayHigh: boolean;
+  newDayLow: boolean;
+  orbBreakout: 'UP' | 'DOWN' | null;
+  volumeSurge: boolean;
+}

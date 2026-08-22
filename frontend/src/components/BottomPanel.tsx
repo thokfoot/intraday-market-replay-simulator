@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useReplayStore } from '../store/replayStore';
-import { api } from '../services/api';
+import { api, type ScannerRow } from '../services/api';
 
-type Tab = 'positions' | 'orders' | 'trades' | 'journal';
+type Tab = 'positions' | 'orders' | 'trades' | 'journal' | 'scanner';
 
 const fmtIST = (iso: string) =>
   new Date(new Date(iso).getTime() + 5.5 * 3600_000).toISOString().slice(11, 16);
@@ -14,6 +14,8 @@ export default function BottomPanel() {
   const [jAction, setJAction] = useState<'BUY' | 'SELL' | 'WAIT'>('WAIT');
   const [jNotes, setJNotes] = useState('');
   const [jTags, setJTags] = useState<string[]>([]);
+  const [scanner, setScanner] = useState<ScannerRow[]>([]);
+  const [scannedAt, setScannedAt] = useState<string | null>(null);
 
   const TAGS = ['FOMO', 'REVENGE', 'EARLY_ENTRY', 'LATE_ENTRY', 'OVERTRADING', 'GOOD_SETUP', 'BAD_SETUP', 'RULE_BREAK'];
 
@@ -22,6 +24,18 @@ export default function BottomPanel() {
     if (t === 'journal' && replayId) {
       const r = await api.get(`/replay/${replayId}/journal`).then(x => x.data);
       setJournal(r);
+    }
+    if (t === 'scanner' && replayId) await refreshScanner();
+  }
+
+  async function refreshScanner() {
+    if (!replayId) return;
+    try {
+      const r = await api.get(`/replay/${replayId}/scanner`).then(x => x.data);
+      setScanner(r.rows);
+      setScannedAt(r.scannedAt);
+    } catch {
+      setScanner([]);
     }
   }
 
@@ -44,7 +58,7 @@ export default function BottomPanel() {
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: '#131722' }}>
       <div style={{ display: 'flex', borderBottom: '1px solid #2a2e39' }}>
-        {(['positions', 'orders', 'trades', 'journal'] as Tab[]).map(t => (
+        {(['positions', 'orders', 'trades', 'journal', 'scanner'] as Tab[]).map(t => (
           <button
             key={t}
             onClick={() => openTab(t)}
@@ -102,6 +116,61 @@ export default function BottomPanel() {
               </tbody>
             </table>
           )
+        )}
+
+        {tab === 'scanner' && (
+          <div style={{ padding: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+              <button onClick={refreshScanner} style={{ background: '#2962ff', color: '#fff', border: 'none', borderRadius: 4, padding: '5px 14px', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
+                REFRESH SCAN
+              </button>
+              <span style={{ color: '#787b86', fontSize: 11 }}>
+                {scannedAt ? `Market state as of ${fmtIST(scannedAt)} IST — only data ≤ replay time is used` : 'Click refresh to scan verified instruments at the current replay time'}
+              </span>
+            </div>
+            {scanner.length === 0 ? (
+              <Empty text="No scanned rows yet" />
+            ) : (
+              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr>
+                    {['Symbol', 'LTP', 'Chg%', 'Vol', 'RelVol', 'VWAP', 'Dist VWAP%', 'EMA9>20', 'RSI', 'ORB', 'Flags'].map(h => (
+                      <th key={h} style={th}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {scanner.map(r => (
+                    <tr key={r.symbol}>
+                      <td style={{ ...td, fontWeight: 700 }}>{r.symbol}</td>
+                      <td style={td}>{r.ltp.toFixed(2)}</td>
+                      <td style={{ ...td, color: (r.changePct ?? 0) >= 0 ? '#26a69a' : '#ef5350' }}>
+                        {r.changePct !== null ? r.changePct.toFixed(2) + '%' : '—'}
+                      </td>
+                      <td style={td}>{r.volume.toLocaleString('en-IN')}</td>
+                      <td style={{ ...td, color: (r.relVolume ?? 0) >= 2 ? '#f5a623' : '#d1d4dc' }}>{r.relVolume ?? '—'}</td>
+                      <td style={td}>{r.vwap ?? '—'}</td>
+                      <td style={{ ...td, color: (r.distFromVwapPct ?? 0) >= 0 ? '#26a69a' : '#ef5350' }}>{r.distFromVwapPct ?? '—'}</td>
+                      <td style={{ ...td, color: r.ema9AboveEma20 === null ? '#565b66' : r.ema9AboveEma20 ? '#26a69a' : '#ef5350' }}>
+                        {r.ema9AboveEma20 === null ? '—' : r.ema9AboveEma20 ? 'BULL' : 'BEAR'}
+                      </td>
+                      <td style={{ ...td }}>{r.rsi14 ?? '—'}</td>
+                      <td style={{ ...td, color: r.orbBreakout === 'UP' ? '#26a69a' : r.orbBreakout === 'DOWN' ? '#ef5350' : '#565b66' }}>
+                        {r.orbBreakout ?? '—'}
+                      </td>
+                      <td style={td}>
+                        {[
+                          r.newDayHigh && 'NEW HIGH',
+                          r.newDayLow && 'NEW LOW',
+                          r.volumeSurge && 'VOL SURGE',
+                        ].filter(Boolean).join(' · ') || '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         )}
 
         {tab === 'journal' && (

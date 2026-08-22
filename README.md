@@ -8,9 +8,12 @@ A production-grade web application that lets you re-experience a completed tradi
 
 ## What it does
 
-- **Historical replay (Mode A):** pick a verified trading day + instrument, start at 09:15 IST, and advance candle-by-candle or at 0.25x–50x speed. Only information at or before the current replay timestamp is ever sent to your browser — enforced server-side.
+- **Historical replay (Mode A):** pick a verified trading day + instrument, start at market open, and advance candle-by-candle or at 0.25x–50x speed. Only information at or before the current replay timestamp is ever sent to your browser — enforced server-side.
+- **Two markets:** 🇮🇳 India (NSE indices/stocks) and 🇺🇸 USA (NYSE/NASDAQ/Arca indices, ETFs, stocks). The US instrument master ships metadata-only; US candles require configuring a real data provider (`US_DATA_PROVIDER`) — the UI shows *"US historical data provider not configured"* and **NO VERIFIED DATA** rather than fabricating anything.
+- **Instrument search:** autocomplete across symbol/company name with type filters (INDEX / STOCK / ETF) and per-instrument verified-data availability.
+- **Historical market scanner:** at any replay moment, scan all verified instruments in the market for LTP, change %, relative volume, VWAP distance, EMA9/20 status, RSI(14), ORB breakout, new day high/low and volume surge — all computed strictly from candles ≤ replay time.
 - **Paper trading:** BUY/SELL/WAIT with MARKET / LIMIT / STOP / STOP-LIMIT orders, optional SL & Target, configurable slippage, realistic charge computation, capital tracking, positions and trade history.
-- **Learning tools:** trade journal with behavioural tags (FOMO, REVENGE, RULE_BREAK…), end-of-day performance report (win rate, profit factor, max drawdown, equity curve), and a strict "only 100%-complete days are replayable" data-quality gate.
+- **Learning tools:** trade journal with behavioural tags (FOMO, REVENGE, RULE_BREAK…), end-of-day performance report (win rate, profit factor, max drawdown, equity curve), and a strict "only 100%-complete days are replayable" data-quality gate per instrument.
 
 ## Architecture
 
@@ -40,6 +43,10 @@ A production-grade web application that lets you re-experience a completed tradi
 ### Data licensing
 
 Raw provider/exchange data is usually **not redistributable**. This project therefore keeps raw datasets private (server-side storage only; nothing committed to Git) and serves authorized replay windows to authenticated users. Check your provider's terms before deploying publicly.
+
+**Provider status by market:**
+- **India:** file/synthetic-dev pipeline works out of the box; wire `DhanMarketDataProvider` with `DHAN_CLIENT_ID`/`DHAN_ACCESS_TOKEN` for real NSE data.
+- **USA:** no provider is configured by default. Set `US_DATA_PROVIDER=<name>` plus provider credentials when you have a licensed source (e.g., Polygon.io, Alpaca). Until then US instruments show metadata and `NO VERIFIED DATA`; the API refuses to create US replays (tested).
 
 ## How to run locally
 

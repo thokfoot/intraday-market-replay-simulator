@@ -6,6 +6,7 @@ import { IndicatorEngine } from '../services/indicators/engine';
 import { PaperTradingEngine } from '../services/trading/paper-trading';
 import { PerformanceService } from '../services/analytics/performance';
 import { ExecutionModel } from '../types';
+import { scanMarketAtTime } from '../services/scanner/engine';
 import rateLimit from 'express-rate-limit';
 
 const router = Router();
@@ -80,11 +81,91 @@ router.post('/auth/login', async (req, res) => {
   }
 });
 
-// ---------- INSTRUMENTS ----------
-router.get('/instruments', requireAuth, async (_req, res) => {
+// ---------- MARKETS ----------
+router.get('/markets', requireAuth, async (_req, res) => {
+  const usProviderConfigured = !!(process.env.US_DATA_PROVIDER && process.env.US_DATA_PROVIDER !== 'none');
+  res.json([
+    {
+      market: 'INDIA',
+      label: 'India',
+      flag: '🇮🇳',
+      exchanges: ['NSE'],
+      currency: 'INR',
+      timezone: 'Asia/Kolkata',
+      providerConfigured: true, // file/synthetic dev pipeline available
+      note: null,
+    },
+    {
+      market: 'USA',
+      label: 'United States',
+      flag: '🇺🇸',
+      exchanges: ['NYSE', 'NASDAQ', 'NYSE Arca'],
+      currency: 'USD',
+      timezone: 'America/New_York',
+      providerConfigured: usProviderConfigured,
+      note: usProviderConfigured ? null : 'US historical data provider not configured',
+    },
+  ]);
+});
+
+// ---------- INSTRUMENT SEARCH ----------
+router.get('/instruments/search', requireAuth, async (req, res) => {
+  const q = ((req.query.q as string) || '').trim();
+  const market = req.query.market as string | undefined;
+  const type = req.query.type as string | undefined;
+  const take = Math.min(parseInt((req.query.limit as string) || '20', 10), 50);
+
+  if (!q) {
+    res.json([]);
+    return;
+  }
+
   const instruments = await prisma.instrument.findMany({
-    where: { isActive: true },
-    select: { id: true, symbol: true, name: true, exchange: true, segment: true, lotSize: true, tickSize: true },
+    where: {
+      isActive: true,
+      ...(market ? { market: market as never } : {}),
+      ...(type && type !== 'ALL' ? { instrumentType: type as never } : {}),
+      OR: [
+        { symbol: { contains: q, mode: 'insensitive' } },
+        { name: { contains: q, mode: 'insensitive' } },
+      ],
+    },
+    select: {
+      id: true, symbol: true, name: true, market: true, exchange: true,
+      instrumentType: true, currency: true,
+    },
+    orderBy: [{ symbol: 'asc' }],
+    take,
+  });
+
+  // Attach verified-data availability per instrument
+  const ids = instruments.map(i => i.id);
+  const counts = await prisma.tradingSession.groupBy({
+    by: ['instrumentId'],
+    where: { instrumentId: { in: ids }, status: 'COMPLETE' },
+    _count: { id: true },
+  });
+  const countMap = new Map(counts.map(c => [c.instrumentId, c._count.id]));
+
+  res.json(
+    instruments.map(i => ({
+      ...i,
+      verifiedDays: countMap.get(i.id) ?? 0,
+    }))
+  );
+});
+
+// ---------- INSTRUMENTS ----------
+router.get('/instruments', requireAuth, async (req, res) => {
+  const market = req.query.market as string | undefined;
+  const type = req.query.type as string | undefined;
+  const instruments = await prisma.instrument.findMany({
+    where: {
+      isActive: true,
+      ...(market ? { market: market as never } : {}),
+      ...(type && type !== 'ALL' ? { instrumentType: type as never } : {}),
+    },
+    select: { id: true, symbol: true, name: true, market: true, exchange: true, segment: true, instrumentType: true, currency: true, lotSize: true, tickSize: true },
     orderBy: { symbol: 'asc' },
   });
   res.json(instruments);
@@ -341,8 +422,23 @@ router.get('/replay/:id/candles', requireAuth, async (req: AuthedRequest, res) =
   }
 });
 
-router.get('/replay/:id/indicators', requireAuth, async (req: AuthedRequest, res) => {
+// ---------- SCANNER (market-wide, cutoff-enforced) ----------
+router.get('/replay/:id/scanner', requireAuth, async (req: AuthedRequest, res) => {
   try {
+    const replay = await loadReplayForUser(req.params.id, req.authUser!.userId);
+    // Authoritative cutoff comes from server-side replay state — never from the client
+    const result = await scanMarketAtTime(
+      replay.session.instrument.market as 'INDIA' | 'USA',
+      replay.session.date,
+      replay.replayDatetime
+    );
+    res.json(result);
+  } catch (e) {
+    res.status(403).json({ error: (e as Error).message });
+  }
+});
+
+router.get('/replay/:id/indicators', requireAuth, async (req: AuthedRequest, res) => {  try {
     const replay = await loadReplayForUser(req.params.id, req.authUser!.userId);
     const names = ((req.query.names as string) || 'VWAP,EMA9,EMA20,RSI14').split(',');
     const baseCandles = await replayEngine.getCandlesUpTo(replay.sessionId, replay.replayDatetime);

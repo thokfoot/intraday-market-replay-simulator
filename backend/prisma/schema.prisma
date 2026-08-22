@@ -12,6 +12,19 @@ enum UserRole {
   ADMIN
 }
 
+enum Market {
+  INDIA
+  USA
+}
+
+enum InstrumentType {
+  INDEX
+  STOCK
+  ETF
+  FUTURE
+  OPTION
+}
+
 enum SessionStatus {
   PENDING
   COMPLETE
@@ -71,22 +84,34 @@ model User {
   replaySessions ReplaySession[]
   trades        Trade[]
   journals      TradeJournal[]
+  watchlists    Watchlist[]
 }
 
 model Instrument {
-  id            String   @id @default(uuid())
-  symbol        String   @unique
-  name          String
-  exchange      String
-  segment       String
-  lotSize       Int      @default(1)
-  tickSize      Decimal  @default(0.05)
-  isActive      Boolean  @default(true)
-  metadata      Json     @default("{}")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-  candles       MarketCandle[]
-  sessions      TradingSession[]
+  id             String         @id @default(uuid())
+  symbol         String
+  name           String
+  market         Market
+  exchange       String
+  segment        String
+  instrumentType InstrumentType @default(STOCK)
+  currency       String         @default("INR")
+  timezone       String         @default("Asia/Kolkata")
+  providerSymbol String?
+  series         String?
+  isin           String?
+  lotSize        Int            @default(1)
+  tickSize       Decimal        @default(0.05)
+  isActive       Boolean        @default(true)
+  metadata       Json           @default("{}")
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  candles        MarketCandle[]
+  sessions       TradingSession[]
+
+  @@unique([symbol, exchange])
+  @@index([market, instrumentType])
+  @@index([symbol])
 }
 
 model TradingSession {
@@ -303,6 +328,7 @@ model MarketCalendar {
   exchange    String
   date        DateTime @db.Date
   isHoliday   Boolean  @default(false)
+  isEarlyClose Boolean @default(false)
   startTime   DateTime
   endTime     DateTime
   specialNote String?
@@ -311,4 +337,16 @@ model MarketCalendar {
 
   @@unique([exchange, date])
   @@index([date])
+}
+
+model Watchlist {
+  id           String     @id @default(uuid())
+  userId       String
+  user         User       @relation(fields: [userId], references: [id])
+  name         String
+  instrumentIds String[]
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([userId, name])
 }

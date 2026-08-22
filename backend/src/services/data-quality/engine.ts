@@ -374,6 +374,81 @@ export class TradingCalendar {
     }
   }
 
+  /**
+   * NYSE/NASDAQ calendar (America/New_York).
+   * Regular session 09:30–16:00 ET; early closes 13:00 ET on listed dates.
+   * Holidays follow the standard NYSE rule-based set for the given year.
+   */
+  async initializeNYSECalendar(year: number): Promise<void> {
+    // Rule-computed fixed-date holidays (observed on next Friday / prev Monday on weekends)
+    const observed = (m: number, d: number): string => {
+      const dt = new Date(Date.UTC(year, m - 1, d));
+      if (dt.getUTCDay() === 0) dt.setUTCDate(dt.getUTCDate() + 1); // Sun → Mon
+      if (dt.getUTCDay() === 6) dt.setUTCDate(dt.getUTCDate() - 2); // Sat → Fri
+      return dt.toISOString().split('T')[0];
+    };
+    // nth weekday of month (e.g., 4th Thursday of November)
+    const nthWeekday = (m: number, weekday: number, n: number): string => {
+      const first = new Date(Date.UTC(year, m - 1, 1));
+      const shift = (weekday - first.getUTCDay() + 7) % 7;
+      return new Date(Date.UTC(year, m - 1, 1 + shift + (n - 1) * 7)).toISOString().split('T')[0];
+    };
+    const lastWeekday = (m: number, weekday: number): string => {
+      const last = new Date(Date.UTC(year, m, 0)); // last day of month
+      const shift = (last.getUTCDay() - weekday + 7) % 7;
+      return new Date(Date.UTC(year, m - 1, last.getUTCDate() - shift)).toISOString().split('T')[0];
+    };
+
+    const holidays = new Set<string>([
+      observed(1, 1),                    // New Year's Day
+      nthWeekday(1, 1, 3),               // MLK Day (3rd Monday Jan)
+      nthWeekday(2, 1, 3),               // Washington's Birthday (3rd Monday Feb)
+      lastWeekday(5, 1),                 // Memorial Day (last Monday May)
+      observed(6, 19),                   // Juneteenth
+      observed(7, 4),                    // Independence Day
+      nthWeekday(9, 1, 1),               // Labor Day (1st Monday Sep)
+      nthWeekday(11, 4, 4),              // Thanksgiving (4th Thursday Nov)
+      observed(12, 25),                  // Christmas
+    ]);
+
+    // Early close days (1:00 PM ET): July 3 when July 4 is a weekday, day after Thanksgiving
+    const earlyCloses = new Set<string>([
+      nthWeekday(11, 4, 4), // Friday after Thanksgiving — computed below as +1 day
+    ]);
+    const thanksgiving = nthWeekday(11, 4, 4);
+    const dayAfterThanksgiving = new Date(`${thanksgiving}T00:00:00Z`);
+    dayAfterThanksgiving.setUTCDate(dayAfterThanksgiving.getUTCDate() + 1);
+    earlyCloses.add(dayAfterThanksgiving.toISOString().split('T')[0]);
+    const july4 = new Date(Date.UTC(year, 6, 4));
+    if (july4.getUTCDay() >= 1 && july4.getUTCDay() <= 5 && !holidays.has(july4.toISOString().split('T')[0])) {
+      earlyCloses.add(july4.toISOString().split('T')[0]);
+    }
+
+    for (let month = 1; month <= 12; month++) {
+      const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      for (let day = 1; day <= daysInMonth; day++) {
+        const date = new Date(Date.UTC(year, month - 1, day));
+        const dateStr = date.toISOString().split('T')[0];
+        const isWeekend = date.getUTCDay() === 0 || date.getUTCDay() === 6;
+        const isHoliday = isWeekend || holidays.has(dateStr);
+        const isEarlyClose = !isHoliday && earlyCloses.has(dateStr);
+
+        await prisma.marketCalendar.upsert({
+          where: { exchange_date: { exchange: 'NYSE', date } },
+          update: {},
+          create: {
+            exchange: 'NYSE',
+            date,
+            isHoliday,
+            isEarlyClose,
+            startTime: new Date(`${dateStr}T14:30:00.000Z`), // 09:30 ET
+            endTime: new Date(isEarlyClose ? `${dateStr}T18:00:00.000Z` : `${dateStr}T21:00:00.000Z`), // 13:00/16:00 ET
+          },
+        });
+      }
+    }
+  }
+
   calculateExpectedCandles(startTime: Date, endTime: Date, timeframeMinutes: number = 1): number {
     const diffMs = endTime.getTime() - startTime.getTime();
     return Math.floor(diffMs / (timeframeMinutes * 60 * 1000)) + 1;

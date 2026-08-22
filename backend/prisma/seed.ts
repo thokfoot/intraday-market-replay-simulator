@@ -21,33 +21,91 @@ function mulberry32(seed: number) {
 async function main() {
   console.log('Seeding database...');
 
-  // Instruments
+  // ---------- Trading calendars ----------
+  const { TradingCalendar } = await import('../src/services/data-quality/engine');
+  const cal = new TradingCalendar();
+  const year = new Date().getFullYear();
+  await cal.initializeNSECalendar(year);
+  await cal.initializeNYSECalendar(year);
+  console.log(`Calendars initialized for ${year} (NSE + NYSE incl. early closes).`);
+
+  // ---------- INDIA instruments ----------
   const nifty = await prisma.instrument.upsert({
-    where: { symbol: 'NIFTY' },
+    where: { symbol_exchange: { symbol: 'NIFTY', exchange: 'NSE' } },
     update: {},
     create: {
       symbol: 'NIFTY',
       name: 'Nifty 50 Index',
+      market: 'INDIA',
       exchange: 'NSE',
       segment: 'INDEX',
+      instrumentType: 'INDEX',
+      currency: 'INR',
+      timezone: 'Asia/Kolkata',
       lotSize: 25,
       tickSize: 0.05,
       isActive: true,
     },
   });
   const banknifty = await prisma.instrument.upsert({
-    where: { symbol: 'BANKNIFTY' },
+    where: { symbol_exchange: { symbol: 'BANKNIFTY', exchange: 'NSE' } },
     update: {},
     create: {
       symbol: 'BANKNIFTY',
       name: 'Nifty Bank Index',
+      market: 'INDIA',
       exchange: 'NSE',
       segment: 'INDEX',
+      instrumentType: 'INDEX',
+      currency: 'INR',
+      timezone: 'Asia/Kolkata',
       lotSize: 15,
       tickSize: 0.05,
       isActive: true,
     },
   });
+
+  // ---------- USA instrument master (METADATA ONLY — no synthetic candles) ----------
+  // Rule #81: without a configured US provider we register the instrument master
+  // but NEVER fabricate US market data. Sessions show NO VERIFIED DATA.
+  const usInstruments = [
+    { symbol: 'SPX', name: 'S&P 500 Index', exchange: 'NYSE', type: 'INDEX' as const },
+    { symbol: 'COMP', name: 'Nasdaq Composite', exchange: 'NASDAQ', type: 'INDEX' as const },
+    { symbol: 'NDX', name: 'Nasdaq-100', exchange: 'NASDAQ', type: 'INDEX' as const },
+    { symbol: 'DJI', name: 'Dow Jones Industrial Average', exchange: 'NYSE', type: 'INDEX' as const },
+    { symbol: 'RUT', name: 'Russell 2000', exchange: 'NYSE', type: 'INDEX' as const },
+    { symbol: 'VIX', name: 'CBOE Volatility Index', exchange: 'CBOE', type: 'INDEX' as const },
+    { symbol: 'SPY', name: 'SPDR S&P 500 ETF Trust', exchange: 'NYSE Arca', type: 'ETF' as const },
+    { symbol: 'QQQ', name: 'Invesco QQQ Trust', exchange: 'NASDAQ', type: 'ETF' as const },
+    { symbol: 'DIA', name: 'SPDR Dow Jones Industrial Average ETF', exchange: 'NYSE Arca', type: 'ETF' as const },
+    { symbol: 'IWM', name: 'iShares Russell 2000 ETF', exchange: 'NYSE Arca', type: 'ETF' as const },
+    { symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', type: 'STOCK' as const },
+    { symbol: 'MSFT', name: 'Microsoft Corporation', exchange: 'NASDAQ', type: 'STOCK' as const },
+    { symbol: 'NVDA', name: 'NVIDIA Corporation', exchange: 'NASDAQ', type: 'STOCK' as const },
+    { symbol: 'AMZN', name: 'Amazon.com Inc.', exchange: 'NASDAQ', type: 'STOCK' as const },
+    { symbol: 'GOOGL', name: 'Alphabet Inc. Class A', exchange: 'NASDAQ', type: 'STOCK' as const },
+    { symbol: 'META', name: 'Meta Platforms Inc.', exchange: 'NASDAQ', type: 'STOCK' as const },
+    { symbol: 'TSLA', name: 'Tesla Inc.', exchange: 'NASDAQ', type: 'STOCK' as const },
+  ];
+  for (const u of usInstruments) {
+    await prisma.instrument.upsert({
+      where: { symbol_exchange: { symbol: u.symbol, exchange: u.exchange } },
+      update: {},
+      create: {
+        symbol: u.symbol,
+        name: u.name,
+        market: 'USA',
+        exchange: u.exchange,
+        segment: u.type,
+        instrumentType: u.type,
+        currency: 'USD',
+        timezone: 'America/New_York',
+        tickSize: 0.01,
+        isActive: true,
+      },
+    });
+  }
+  console.log(`US instrument master registered (${usInstruments.length} symbols, no candle data).`);
 
   // Default broker profile
   await prisma.brokerProfile.upsert({
@@ -69,32 +127,31 @@ async function main() {
     },
   });
 
-  // Generate sessions for recent weekdays
+  // Generate sessions for recent weekdays (INDIA synthetic dev data only)
   const dates: string[] = [];
   const cursor = new Date();
   while (dates.length < 5) {
-    cursor.setDate(cursor.getDate() - 1);
-    const dow = cursor.getDay();
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
+    const dow = cursor.getUTCDay();
     if (dow !== 0 && dow !== 6) {
       dates.push(cursor.toISOString().split('T')[0]);
     }
   }
 
   for (let d = 0; d < dates.length; d++) {
-    const dateStr = dates[d];
-    await seedSession(nifty.id, dateStr, 25000 + d * 120, 1000 + d);
-    await seedSession(banknifty.id, dateStr, 55000 + d * 300, 2000 + d);
+    await seedSession(nifty.id, 'NIFTY', dates[d], 25000 + d * 120, 1000 + d);
+    await seedSession(banknifty.id, 'BANKNIFTY', dates[d], 55000 + d * 300, 2000 + d);
   }
 
-  console.log('Seed complete.');
+  console.log('Seed complete. NOTE: India sessions are SYNTHETIC DEV DATA; USA has no candle data by design.');
 }
 
-async function seedSession(instrumentId: string, dateStr: string, basePrice: number, seedOffset: number) {
+async function seedSession(instrumentId: string, symbol: string, dateStr: string, basePrice: number, seedOffset: number) {
   const existing = await prisma.tradingSession.findFirst({
     where: { instrumentId, date: new Date(dateStr) },
   });
   if (existing) {
-    console.log(`Session ${dateStr} exists; skipping.`);
+    console.log(`Session ${symbol} ${dateStr} exists; skipping.`);
     return;
   }
 
@@ -159,7 +216,7 @@ async function seedSession(instrumentId: string, dateStr: string, basePrice: num
     })),
   });
 
-  console.log(`Seeded ${instrumentId} ${dateStr} (${candles.length} candles).`);
+  console.log(`Seeded ${symbol} ${dateStr} (${candles.length} candles, SYNTHETIC).`);
 }
 
 main()
